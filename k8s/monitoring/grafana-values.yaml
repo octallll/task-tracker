@@ -1,0 +1,55 @@
+adminUser: admin
+
+persistence:
+  enabled: true
+  size: 1Gi
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 384Mi
+  limits:
+    cpu: "1"
+    memory: 768Mi
+
+# Grafana при старте регистрирует ~50 плагинов, это занимает пару минут.
+# Без startupProbe liveness-проба не дожидаласься и kubelet перезапускал контейнер по кругу.
+startupProbe:
+  httpGet:
+    path: /api/health
+    port: grafana
+  periodSeconds: 5
+  failureThreshold: 60 # до 5 минут на старт
+
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: VictoriaMetrics
+        uid: victoriametrics
+        type: prometheus
+        access: proxy
+        url: http://vm-single-victoria-metrics-single-server.monitoring.svc:8428
+        isDefault: true
+        editable: false
+        jsonData:
+          timeInterval: 15s
+          prometheusType: Prometheus
+
+sidecar:
+  dashboards:
+    enabled: true
+    label: grafana_dashboard
+    labelValue: "1"
+    searchNamespace: monitoring
+    folderAnnotation: grafana_folder
+    provider:
+      foldersFromFilesStructure: true
+      allowUiUpdates: true
+
+grafana.ini:
+  analytics:
+    reporting_enabled: false
+    check_for_updates: false
+  dashboards:
+    default_home_dashboard_path: /tmp/dashboards/Task Tracker/task-tracker.json
