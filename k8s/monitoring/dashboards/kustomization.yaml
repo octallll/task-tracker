@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    grafana_dashboard: "1"
+
+configMapGenerator:
+  - name: grafana-dashboard-task-tracker
+    files:
+      - task-tracker.json
+    options:
+      annotations:
+        grafana_folder: Task Tracker
+  - name: grafana-dashboard-postgres
+    files:
+      - postgres-exporter.json
+    options:
+      annotations:
+        grafana_folder: PostgreSQL

@@ -71,6 +71,8 @@ spec:
           mountPath: /var/lib/postgresql/data
       - image: prometheuscommunity/postgres-exporter:v0.20.1
         name: postgres-exporter
+        args:
+        - --collector.postmaster
         env:
         - name: DB_NAME
           valueFrom:
