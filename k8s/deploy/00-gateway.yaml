@@ -1,0 +1,32 @@
+# Gateway API поверх Envoy Gateway для ДЗ «Стратегии деплоя».
+#
+# GatewayClass `eg` обслуживается контроллером Envoy Gateway
+# (controllerName: gateway.envoyproxy.io/gatewayclass-controller).
+# Gateway `eg` поднимает data-plane (Envoy-прокси) в namespace envoy-gateway-system.
+# На minikube LoadBalancer без `minikube tunnel` остаётся в Pending — это норма:
+# доступ через port-forward (см. traffic.sh).
+#
+# Установка Envoy Gateway + Gateway API CRD — один раз:
+#   ENVOY_GATEWAY_VERSION=v1.10.0
+#   kubectl apply --server-side -f \
+#     "https://github.com/envoyproxy/gateway/releases/download/${ENVOY_GATEWAY_VERSION}/install.yaml"
+#   kubectl wait --timeout=5m -n envoy-gateway-system deployment/envoy-gateway --for=condition=Available
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: eg
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: eg
+  namespace: task-tracker
+spec:
+  gatewayClassName: eg
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      # allowedRoutes по умолчанию разрешает HTTPRoute из того же namespace.

@@ -1,0 +1,114 @@
+# Новая версия API task-tracker: 1.1.0 (в стратегиях canary/ab/shadow — next/canary).
+# По образцу demo-envoy app/app-v2.yaml, но это наш backend (Spring Boot).
+# Тот же jar, что и в 1.0.0 — версия отличается только env APP_VERSION
+# (виден в заголовке X-App-Version и в метрике tracker_app_info{version=...}).
+apiVersion: v1
+kind: Service
+metadata:
+  name: task-tracker-next
+  namespace: task-tracker
+  labels:
+    app: task-tracker-api
+    version: "1.1.0"
+spec:
+  selector:
+    app: task-tracker-api
+    version: "1.1.0"
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-tracker-next
+  namespace: task-tracker
+  labels:
+    app: task-tracker-api
+    version: "1.1.0"
+spec:
+  # Ресурсы ноды ограничены: для демо достаточно 1 реплики на версию
+  # (основное приложение backend/frontend работает с 2 репликами).
+  replicas: 1
+  selector:
+    matchLabels:
+      app: task-tracker-api
+      version: "1.1.0"
+  template:
+    metadata:
+      labels:
+        app: task-tracker-api
+        version: "1.1.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8081"
+        prometheus.io/path: "/actuator/prometheus"
+    spec:
+      terminationGracePeriodSeconds: 40
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:16-alpine
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432; do sleep 2; done"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+      containers:
+        - name: backend
+          image: task-tracker-backend:1.1.0
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: backend
+          env:
+            - name: APP_VERSION
+              value: "1.1.0"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: POSTGRES_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: POSTGRES_PASSWORD
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 8081
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: metrics
+            failureThreshold: 60
+            periodSeconds: 5
+            timeoutSeconds: 5
+          readinessProbe:
+            failureThreshold: 6
+            httpGet:
+              path: /actuator/health/readiness
+              port: metrics
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 5
+          livenessProbe:
+            failureThreshold: 12
+            httpGet:
+              path: /actuator/health/liveness
+              port: metrics
+            periodSeconds: 15
+            successThreshold: 1
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi

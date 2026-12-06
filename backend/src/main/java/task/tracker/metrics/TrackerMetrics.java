@@ -4,9 +4,12 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import io.prometheus.metrics.core.metrics.Info;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import task.tracker.domain.Task;
 import task.tracker.domain.TaskStatus;
@@ -20,7 +23,9 @@ public class TrackerMetrics {
     private final Counter tasksCompleted;
     private final Timer taskLeadTime;
 
-    public TrackerMetrics(MeterRegistry registry, TaskRepository tasks) {
+    public TrackerMetrics(MeterRegistry registry, TaskRepository tasks,
+            @Value("${app.version:1.0.0}") String appVersion,
+            @Value("${management.metrics.tags.application:task-tracker-backend}") String applicationName) {
         this.registry = registry;
         this.boardsCreated = Counter.builder("tracker.board.creations")
                 .description("Number of created boards")
@@ -34,6 +39,21 @@ public class TrackerMetrics {
                 .minimumExpectedValue(Duration.ofSeconds(1))
                 .maximumExpectedValue(Duration.ofDays(30))
                 .register(registry);
+
+        // Инфо-метрика: всегда 1, версия приложения — в лейбле version.
+        // Позволяет в мониторинге (VictoriaMetrics) видеть, какая версия крутится в поде.
+        // micrometer-registry-prometheus 1.15 считает суффикс «_info» зарезервированным
+        // и «съедает» его у обычного Gauge (в scrape попадает tracker_app без _info),
+        // поэтому метрика регистрируется напрямую в Prometheus-реестре как Info.
+        if (registry instanceof PrometheusMeterRegistry prometheusRegistry) {
+            Info info = Info.builder()
+                    .name("tracker_app_info")
+                    .help("Application info. The 'version' label exposes app.version")
+                    .labelNames("application", "version")
+                    .build();
+            info.setLabelValues(applicationName, appVersion);
+            prometheusRegistry.getPrometheusRegistry().register(info);
+        }
 
         for (TaskStatus status : TaskStatus.values()) {
             Gauge.builder("tracker.tasks", tasks, r -> r.countByStatus(status))

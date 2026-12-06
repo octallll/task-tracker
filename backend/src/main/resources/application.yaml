@@ -40,6 +40,11 @@ fault:
   error-rate: ${FAULT_ERROR_RATE:0}
   delay-ms: ${FAULT_DELAY_MS:0}
 
+app:
+  # Версия приложения: видна в заголовке ответа X-App-Version и в метрике
+  # tracker_app_info{version=...}. Переопределяется env APP_VERSION без пересборки.
+  version: ${APP_VERSION:1.0.0}
+
 logging:
   level:
     root: ${LOG_LEVEL:INFO}

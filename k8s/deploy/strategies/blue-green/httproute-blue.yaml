@@ -1,0 +1,23 @@
+# BLUE/GREEN — МГНОВЕННОЕ переключение всего трафика на «синюю» (новую) версию 1.1.0.
+# Применяем поверх httproute-green.yaml: HTTPRoute тот же
+# (`task-tracker-strategies`), меняется только backendRef. Откат — так же
+# мгновенно: снова применить httproute-green.yaml.
+# Старая версия green остаётся поднятой — на случай отката.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: task-tracker-strategies
+  namespace: task-tracker
+spec:
+  parentRefs:
+    - name: eg
+  hostnames:
+    - api.task-tracker.local
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+      backendRefs:
+        - name: task-tracker-blue   # blue (новая, 1.1.0)
+          port: 8080

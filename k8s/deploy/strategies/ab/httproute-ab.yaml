@@ -1,0 +1,43 @@
+# A/B TESTING — направление на новую версию ТОЧНО выбранной аудитории,
+# а не случайной выборки как в canary. Здесь аудитория определяется HTTP-заголовком.
+#
+# Правило 1: если есть заголовок `x-audience: beta` -> вся такая публика на next (1.1.0).
+# Правило 2 (по умолчанию): все остальные -> stable (1.0.0).
+#
+# Проверка (порт уже проброшен traffic.sh на :8888):
+#   curl -s -H 'Host: api.task-tracker.local' http://localhost:8888/api/boards
+#     -> X-App-Version: 1.0.0
+#   curl -s -H 'Host: api.task-tracker.local' -H 'x-audience: beta' http://localhost:8888/api/boards
+#     -> X-App-Version: 1.1.0
+#
+# Помимо заголовков Gateway API умеет матчить query-параметры и метод — удобно
+# для таргетинга по гео, типу клиента и т.п.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: task-tracker-strategies
+  namespace: task-tracker
+spec:
+  parentRefs:
+    - name: eg
+  hostnames:
+    - api.task-tracker.local
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+          headers:
+            - type: Exact
+              name: x-audience
+              value: beta
+      backendRefs:
+        - name: task-tracker-next
+          port: 8080
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+      backendRefs:
+        - name: task-tracker-stable
+          port: 8080
