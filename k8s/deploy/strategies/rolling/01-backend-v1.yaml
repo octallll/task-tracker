@@ -1,0 +1,142 @@
+# ROLLING UPDATE — шаг 1: стартовая версия 1.0.0.
+# Один Deployment `task-tracker-rolling`, Kubernetes сам постепенно заменяет поды
+# при обновлении. Gateway API здесь не дробит трафик — HTTPRoute всегда смотрит
+# на сервис `task-tracker-rolling`, а состав подов за ним меняет контроллер
+# Deployment (maxSurge=1 / maxUnavailable=0 — без простоя).
+#
+# APP_VERSION здесь НЕ задан явно: 1.0.0 — значение по умолчанию приложения,
+# у образа 1.1.0 версия прошита через ENV APP_VERSION. Поэтому обновление можно
+# показать одной командой `kubectl set image` — и заголовок X-App-Version
+# изменится вместе с раскаткой.
+apiVersion: v1
+kind: Service
+metadata:
+  name: task-tracker-rolling
+  namespace: task-tracker
+  labels:
+    app: task-tracker-rolling
+spec:
+  selector:
+    # Селектор ТОЛЬКО по app (не по version!) — сервис продолжает обслуживать
+    # трафик и старые, и новые поды, пока идёт раскатка.
+    app: task-tracker-rolling
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-tracker-rolling
+  namespace: task-tracker
+  labels:
+    app: task-tracker-rolling
+spec:
+  replicas: 2
+  # RollingUpdate — стратегия по умолчанию в Kubernetes.
+  #   maxSurge: 1        — на время обновления поднять 1 дополнительный под
+  #   maxUnavailable: 0  — не гасить старые поды, пока новый не станет Ready
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: task-tracker-rolling
+  template:
+    metadata:
+      labels:
+        app: task-tracker-rolling
+        version: "1.0.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8081"
+        prometheus.io/path: "/actuator/prometheus"
+    spec:
+      terminationGracePeriodSeconds: 40
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:16-alpine
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432; do sleep 2; done"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+      containers:
+        - name: backend
+          image: task-tracker-backend:1.0.0
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: backend
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: POSTGRES_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: POSTGRES_PASSWORD
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 8081
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: metrics
+            failureThreshold: 60
+            periodSeconds: 5
+            timeoutSeconds: 5
+          readinessProbe:
+            failureThreshold: 6
+            httpGet:
+              path: /actuator/health/readiness
+              port: metrics
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 5
+          livenessProbe:
+            failureThreshold: 12
+            httpGet:
+              path: /actuator/health/liveness
+              port: metrics
+            periodSeconds: 15
+            successThreshold: 1
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+---
+# Маршрут стратегий: api.task-tracker.local -> сервис task-tracker-rolling.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: task-tracker-strategies
+  namespace: task-tracker
+spec:
+  parentRefs:
+    - name: eg
+  hostnames:
+    - api.task-tracker.local
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+      backendRefs:
+        - name: task-tracker-rolling
+          port: 8080

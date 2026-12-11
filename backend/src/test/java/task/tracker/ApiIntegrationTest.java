@@ -130,4 +130,21 @@ class ApiIntegrationTest {
                 .contains("http_server_requests_seconds_bucket")
                 .contains("le=\"0.3\"");
     }
+
+    @Test
+    void appVersionIsExposedInHeaderAndMetrics() throws Exception {
+        // Заголовок X-App-Version на всех ответах /api/** — так клиент видит версию.
+        mvc.perform(get("/api/boards"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-App-Version", "1.0.0"));
+
+        // Ошибка тоже должна нести заголовок версии.
+        mvc.perform(get("/api/boards/999999"))
+                .andExpect(status().isNotFound())
+                .andExpect(header().string("X-App-Version", "1.0.0"));
+
+        // Версия видна и в метриках: tracker_app_info с лейблом version.
+        assertThat(metrics.scrape())
+                .contains("tracker_app_info{application=\"task-tracker-backend\",version=\"1.0.0\"}");
+    }
 }

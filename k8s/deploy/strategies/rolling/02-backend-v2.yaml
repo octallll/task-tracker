@@ -1,0 +1,103 @@
+# ROLLING UPDATE — шаг 2: накатываем версию 1.1.0.
+# Тот же Deployment `task-tracker-rolling`: меняется образ (1.0.0 -> 1.1.0) и
+# метка version пода. Kubernetes поднимает новый под (maxSurge=1), ждёт его
+# Ready, гасит один старый — и так, пока оба пода не станут 1.1.0.
+# Сервис и HTTPRoute не трогаем — трафик как шёл на `task-tracker-rolling`,
+# так и идёт.
+#
+# Эквивалентная команда без манифеста:
+#   kubectl -n task-tracker set image deployment/task-tracker-rolling backend=task-tracker-backend:1.1.0
+# Откат одной командой:
+#   kubectl -n task-tracker rollout undo deployment/task-tracker-rolling
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-tracker-rolling
+  namespace: task-tracker
+  labels:
+    app: task-tracker-rolling
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: task-tracker-rolling
+  template:
+    metadata:
+      labels:
+        app: task-tracker-rolling
+        version: "1.1.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8081"
+        prometheus.io/path: "/actuator/prometheus"
+    spec:
+      terminationGracePeriodSeconds: 40
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:16-alpine
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432; do sleep 2; done"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+      containers:
+        - name: backend
+          image: task-tracker-backend:1.1.0
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: backend
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: POSTGRES_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: POSTGRES_PASSWORD
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 8081
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: metrics
+            failureThreshold: 60
+            periodSeconds: 5
+            timeoutSeconds: 5
+          readinessProbe:
+            failureThreshold: 6
+            httpGet:
+              path: /actuator/health/readiness
+              port: metrics
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 5
+          livenessProbe:
+            failureThreshold: 12
+            httpGet:
+              path: /actuator/health/liveness
+              port: metrics
+            periodSeconds: 15
+            successThreshold: 1
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
